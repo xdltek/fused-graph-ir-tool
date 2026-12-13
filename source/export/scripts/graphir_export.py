@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert a static YOLO11-seg ONNX to GraphIR and check replay on the device."""
+"""Convert a static 640x640 ONNX image model to GraphIR and check replay on the device."""
 import argparse
 import json
 from pathlib import Path
@@ -14,7 +14,7 @@ HELPERS = HERE / 'libexec' if INSTALLED else HERE
 SAMPLE = HELPERS / 'test640.png' if INSTALLED else HERE.parent / 'assets/test640.png'
 
 
-def check_replay(package):
+def check_replay(package, task):
     """Compare valid NMS pairs only. The unused index buffer is unspecified."""
     reports = package / 'reports'
     timing = json.loads((reports / 'fused-ir-timing.json').read_text())
@@ -23,12 +23,18 @@ def check_replay(package):
         raise ValueError('Replay repeatability failed')
     reference = package / 'fused/reference'
     replay = reports / 'fused-ir/frame0'
-    for name in ('count', 'indices', 'boxes', 'prediction', 'prototype'):
+    limit = 512 if task == 'segmentation' else 200
+    outputs = ['count', 'indices', 'boxes', 'prediction']
+    if task == 'segmentation':
+        outputs.append('prototype')
+    elif task == 'raw':
+        outputs = ['output_0']
+    for name in outputs:
         expected = (reference / (name + '.bin')).read_bytes()
         actual = (replay / (name + '.bin')).read_bytes()
         if name == 'count':
             count = int.from_bytes(expected, 'little', signed=True)
-            if len(expected) != 4 or not 0 <= count <= 512:
+            if len(expected) != 4 or not 0 <= count <= limit:
                 raise ValueError('Invalid NMS count')
         if name == 'indices':
             if len(actual) != len(expected) or len(expected) < count * 8:
@@ -45,7 +51,13 @@ def publish_graph(package, destination):
         bundle = Path(staging) / 'deploy'
         bundle.mkdir()
         shutil.copyfile(fused / 'run.txt', bundle / 'run.txt')
-        shutil.copytree(fused / 'stage0', bundle / 'stage0')
+        with (fused / 'run.txt').open() as index_file:
+            header = index_file.readline().split()
+        if len(header) != 3 or header[:2] != ['graphir-run', '1'] or int(header[2]) < 1:
+            raise ValueError('Invalid graph stage count')
+        for index in range(int(header[2])):
+            stage = f'stage{index}'
+            shutil.copytree(fused / stage, bundle / stage)
         bundle.rename(destination)
 
 
@@ -55,8 +67,10 @@ def main():
     parser.add_argument('-o', '--output', type=Path, required=True, help='New directory for deploy/ and validation/')
     parser.add_argument('--image', type=Path, default=SAMPLE,
                         help='640x640 JPEG or PNG (default: bundled sample)')
+    parser.add_argument('--raw', action='store_true',
+                        help='Export a single raw FP32 output without detector postprocessing')
     parser.add_argument('--verify', action='store_true',
-                        help='Also export staged IR, compare four paths and check CPU boxes and masks')
+                        help='Compare device paths and verify outputs against CPU ONNX')
     if not INSTALLED:
         parser.add_argument('--build-dir', type=Path, required=True, help='CMake build directory')
     args = parser.parse_args()
@@ -101,25 +115,65 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix='fgt-') as work:
             run('prepare', sys.executable, '-B', HELPERS / 'prepare_model.py', '--source', model,
-                '--output', prepared, '--image', image)
-            run('export', launcher, '--module-intercept', '--module-cache-dir', work, '--',
-                tool, 'export', '--model', prepared, '--preset', 'yolo_seg', '--image', image,
-                '--package', package, '--variants', 'all' if args.verify else 'fused')
+                '--output', prepared, '--image', image, *(['--raw'] if args.raw else []))
+            interface = json.loads(prepared.with_suffix('.validation.json').read_text())['interface']
+            summary['interface'] = interface
+            task = 'detection' if interface.startswith('detection_') else interface
+            preset = {'segmentation': 'yolo_seg', 'detection': 'yolo_detect', 'raw': 'onnx'}[task]
+            print(f'Model interface: {interface}', flush=True)
+
+            def export_graph(selected):
+                run('export', launcher, '--module-intercept', '--module-cache-dir', work, '--',
+                    tool, 'export', '--model', prepared, '--preset', selected, '--image', image,
+                    '--package', package, '--variants', 'all' if args.verify else 'fused')
+
+            try:
+                export_graph(preset)
+            except RuntimeError:
+                log = output / 'graph.export.log'
+                if task != 'detection' or not log.is_file() or package.exists():
+                    raise
+                with log.open(errors='replace') as stream:
+                    if not any('memory allocation failed' in line.lower() for line in stream):
+                        raise
+                print('Insufficient SRAM for full fusion. Retrying with staged detection.', flush=True)
+                summary['steps']['full_fusion_attempt'] = summary['steps'].pop('export')
+                for path in output.glob('graph.export.*'):
+                    path.rename(output / ('full_fusion.' + path.name))
+                (output / 'export.log').rename(output / 'full_fusion.export.log')
+                preset = 'yolo_detect_staged'
+                export_graph(preset)
+            summary['preset'] = preset
             run('inspect', tool, 'inspect', '--package', package)
+            saved_input = package / 'fused/stage0/input__input_images.bin'
+            if saved_input.read_bytes() != frame[:, :, ::-1].transpose(2, 0, 1).tobytes():
+                raise ValueError('Graph input differs from the selected image. Try a 640x640 RGB PNG.')
             options = ('--package', package, '--warmup', 2, '--iterations', 20)
             run('replay', tool, 'run', '--variant', 'fused-ir', *options)
-            check_replay(package)
+            check_replay(package, task)
             if args.verify:
+                summary['verification'] = 'FAIL'
                 strict = run('compare', tool, 'compare', *options, allowed=(0, 2))
-                cpu = run('segmentation', sys.executable, '-B', HELPERS / 'verify_segmentation.py',
+                cpu = run(task, sys.executable, '-B', HELPERS / 'verify_graph.py', '--task', task,
                           '--package', package, '--model', model, '--image', image,
                           '--require-nonempty', allowed=(0, 1))
-                if strict or cpu:
-                    raise ValueError(f'Comparison failed. Check {package / "reports"} and {output / "segmentation.log"}')
+                report = package / 'reports' / task / 'summary.json'
+                if strict:
+                    raise ValueError(f'Graph comparison failed. See {package / "reports/correctness.json"}')
+                if cpu or not report.is_file():
+                    detail = report if report.is_file() else output / (task + '.log')
+                    raise ValueError(f'CPU {task} comparison failed. See {detail}')
+                check = json.loads(report.read_text())
+                if not check['pass'] or check['status'] not in ('PASS', 'PASS_WITH_WARNING'):
+                    raise ValueError(f'Invalid verification result. See {report}')
+                summary['verification'] = check['status']
+                if check['status'] == 'PASS_WITH_WARNING':
+                    print('WARNING: matched pre-NMS candidates crossed the score threshold. '
+                          f'Final detection counts differ. See {report}', file=sys.stderr)
         publish_graph(package, deploy)
         summary['pass'] = True
         print('GraphIR ready:', deploy)
-        print('Copy only this deploy/ directory to the machine running graphir-run.')
+        print('Use this directory with graphir-run --package.')
         return 0
     except (OSError, RuntimeError, ValueError, KeyError) as error:
         summary['error'] = str(error)

@@ -26,7 +26,7 @@ for role in "${roles[@]}"; do
         cd "$stage/$role/check"
         ./graphir-"$role" --help >/dev/null
         if [[ $role == export ]]; then
-            expected=(README.md graphir-export requirements.txt libexec/{cpu_reference.py,fused-graph-tool,libaeos_module_intercept.so,prepare_model.py,run-fused-graph-tool.sh,test640.png,verify_segmentation.py})
+            expected=(README.md SUPPORTED_MODELS.md graphir-export requirements.txt libexec/{cpu_reference.py,fused-graph-tool,libaeos_module_intercept.so,prepare_model.py,run-fused-graph-tool.sh,test640.png,verify_graph.py})
         else
             expected=(LICENSE.stb_image README.md graphir-run)
         fi

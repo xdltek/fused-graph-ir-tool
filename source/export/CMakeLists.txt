@@ -187,7 +187,7 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
    ${CMAKE_CURRENT_SOURCE_DIR}/tests/image_config_resolve.py
    --tool $<TARGET_FILE:fused-graph-tool> --root ${FGT_SOURCE_ROOT} --model ${FGT_TEST_MODEL})
  endif()
- execute_process(COMMAND ${Python3_EXECUTABLE} -c "import cv2,numpy,onnxruntime,yaml"
+ execute_process(COMMAND ${Python3_EXECUTABLE} -c "import cv2,numpy,onnxruntime"
                  RESULT_VARIABLE FGT_HAS_IMAGE_REFERENCE ERROR_QUIET)
  if(FGT_HAS_IMAGE_REFERENCE EQUAL 0)
   add_test(NAME fgt_image_reference COMMAND ${Python3_EXECUTABLE}
@@ -195,8 +195,8 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   execute_process(COMMAND ${Python3_EXECUTABLE} -c "import onnx,onnxsim"
                   RESULT_VARIABLE FGT_HAS_ONNX ERROR_QUIET)
   if(FGT_HAS_ONNX EQUAL 0)
-   add_test(NAME fgt_yolo11_seg COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_yolo11_seg.py)
+   add_test(NAME fgt_graphir_export COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_graphir_export.py)
   endif()
  endif()
 endif()
@@ -204,11 +204,11 @@ endif()
 # The public launcher owns the conversion workflow. Native helpers stay private.
 set_target_properties(fused-graph-tool PROPERTIES
  INSTALL_RPATH "/usr/local/rpp/lib;/usr/local/rpp/lib64")
-install(PROGRAMS scripts/yolo11_seg.py DESTINATION . RENAME graphir-export)
+install(PROGRAMS scripts/graphir_export.py DESTINATION . RENAME graphir-export)
 install(TARGETS fused-graph-tool RUNTIME DESTINATION libexec)
-install(FILES scripts/prepare_model.py scripts/cpu_reference.py scripts/verify_segmentation.py
+install(FILES scripts/prepare_model.py scripts/cpu_reference.py scripts/verify_graph.py
               assets/test640.png DESTINATION libexec)
-install(FILES README.md requirements.txt DESTINATION .)
+install(FILES README.md SUPPORTED_MODELS.md requirements.txt DESTINATION .)
 set(CPACK_GENERATOR TGZ)
 set(CPACK_PACKAGE_NAME "graphir-export")
 set(CPACK_PACKAGE_VERSION "1.6.12.x")

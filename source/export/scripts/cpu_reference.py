@@ -1,10 +1,9 @@
-"""CPU preprocessing, class-aware NMS and mask reconstruction for YOLO segmentation."""
+"""CPU preprocessing, class-aware NMS and mask reconstruction for image models."""
 import cv2
 import numpy as np
 
 CONF_THRESHOLD = 0.25
 IOU_THRESHOLD = 0.45
-MAX_DETECTIONS = 100
 
 
 def letterbox(image, height, width, mode="linear", maximum=255.0, dtype="float32"):
@@ -43,56 +42,54 @@ def resize_rgb(image, height, width, mode='nearest', maximum=255.0, dtype='float
     return tensor, (gains, 0, 0, width, height)
 
 
-def class_aware_nms(boxes, scores, classes):
-    """Greedy NMS on xyxy boxes; boxes of different classes do not suppress."""
-    order = scores.argsort()[::-1]
-    keep = []
-    area = np.prod(np.maximum(boxes[:, 2:] - boxes[:, :2], 0), axis=1)
-    while order.size and len(keep) < MAX_DETECTIONS:
-        i = order[0]
-        keep.append(i)
-        rest = order[1:]
-        lt = np.maximum(boxes[i, :2], boxes[rest, :2])
-        rb = np.minimum(boxes[i, 2:], boxes[rest, 2:])
-        intersection = np.prod(np.maximum(rb - lt, 0), axis=1)
-        iou = intersection / np.maximum(area[i] + area[rest] - intersection, 1e-7)
-        order = rest[(iou <= IOU_THRESHOLD) | (classes[rest] != classes[i])]
-    return np.asarray(keep, dtype=np.int64)
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
 
 
-def decode(prediction, prototypes, image_shape, input_shape, transform):
-    """Decode YOLO-seg raw outputs (no objectness channel or built-in NMS)."""
-    rows = prediction[0].T
-    channels = prototypes.shape[1]
-    num_classes = rows.shape[1] - 4 - channels
-    if num_classes <= 0:
-        raise ValueError("Unexpected YOLO segmentation output layout")
+def box_iou(box, boxes):
+    intersection = np.maximum(np.minimum(box[2:], boxes[:, 2:]) -
+                              np.maximum(box[:2], boxes[:, :2]), 0).prod(axis=1)
+    area = np.maximum(box[2:] - box[:2], 0).prod()
+    other = np.maximum(boxes[:, 2:] - boxes[:, :2], 0).prod(axis=1)
+    return intersection / np.maximum(area + other - intersection, 1e-7)
+
+
+def cpu_nms(prediction, num_classes, limit):
+    rows = prediction.T
     classes = rows[:, 4:4 + num_classes].argmax(axis=1)
     scores = rows[np.arange(len(rows)), 4 + classes]
-    selected = scores >= CONF_THRESHOLD
-    rows, scores, classes = rows[selected], scores[selected], classes[selected]
     boxes = np.concatenate((rows[:, :2] - rows[:, 2:4] / 2,
                             rows[:, :2] + rows[:, 2:4] / 2), axis=1)
-    keep = class_aware_nms(boxes, scores, classes)
-    boxes, scores, classes = boxes[keep], scores[keep], classes[keep]
-    coefficients = rows[keep, 4 + num_classes:]
+    active = np.flatnonzero(scores >= CONF_THRESHOLD)
+    require(len(active) <= 512, 'RT NMS active candidate limit exceeded: ' + str(len(active)))
+    order = active[np.argsort(-scores[active], kind='stable')]
+    keep = []
+    while len(order) and len(keep) < limit:
+        i = order[0]
+        keep.append(int(i))
+        rest = order[1:]
+        overlap = box_iou(boxes[i], boxes[rest])
+        order = rest[(overlap <= IOU_THRESHOLD) | (classes[rest] != classes[i])]
+    return keep, classes, scores, boxes
+
+
+def restore(indices, prediction, prototype, boxes, transform, image_shape, input_shape):
     gain, left, top, resized_w, resized_h = transform
     gain_x, gain_y = gain if isinstance(gain, (tuple, list)) else (gain, gain)
-    h, w = image_shape[:2]
-    boxes[:, [0, 2]] = ((boxes[:, [0, 2]] - left) / gain_x).clip(0, w)
-    boxes[:, [1, 3]] = ((boxes[:, [1, 3]] - top) / gain_y).clip(0, h)
+    height, width = image_shape[:2]
+    restored = boxes[indices].copy()
+    restored[:, [0, 2]] = ((restored[:, [0, 2]] - left) / gain_x).clip(0, width)
+    restored[:, [1, 3]] = ((restored[:, [1, 3]] - top) / gain_y).clip(0, height)
     masks = []
-    for box, coefficient in zip(boxes, coefficients):
-        # Reconstruct logits, remove letterbox padding, restore original size.
-        logits = (coefficient @ prototypes[0].reshape(channels, -1)).reshape(
-            prototypes.shape[2:])
+    for index, box in zip(indices, restored):
+        logits = (prediction[-prototype.shape[0]:, index] @
+                  prototype.reshape(prototype.shape[0], -1)).reshape(prototype.shape[1:])
         logits = cv2.resize(logits, (input_shape[1], input_shape[0]))
         logits = logits[top:top + resized_h, left:left + resized_w]
-        mask = cv2.resize(logits, (w, h)) > 0  # sigmoid(logit) > 0.5
+        mask = cv2.resize(logits, (width, height)) > 0
         x1, y1, x2, y2 = box
-        mask &= ((np.arange(w)[None, :] >= x1) &
-                 (np.arange(w)[None, :] < x2) &
-                 (np.arange(h)[:, None] >= y1) &
-                 (np.arange(h)[:, None] < y2))
+        mask &= ((np.arange(width)[None, :] >= x1) & (np.arange(width)[None, :] < x2) &
+                 (np.arange(height)[:, None] >= y1) & (np.arange(height)[:, None] < y2))
         masks.append(mask)
-    return boxes, scores, classes, masks
+    return restored, masks

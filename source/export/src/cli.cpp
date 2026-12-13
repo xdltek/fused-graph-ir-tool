@@ -144,7 +144,7 @@ std::string commandLineHelp(CliProgram program, const std::string& command) {
         {"--config", configDescription},
         {"--model", "FILE       ONNX model instead of --config; requires --image"},
         {"--image", imageDescription},
-        {"--preset", "NAME      onnx|yolo_seg|yolo_detect with --model (default: onnx)"},
+        {"--preset", "NAME      onnx|yolo_seg|yolo_detect|yolo_detect_staged with --model (default: onnx)"},
         {"--output", outputDescription},
         {"--level", "NAME       schema|engine|capture (default: engine)"},
         {"--variants", "NAME    all|fused|baseline (default: all)"},

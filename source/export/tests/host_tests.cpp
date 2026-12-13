@@ -213,6 +213,22 @@ standardization: {flag: false}
         rejectedSimple=YAML::Clone(imageSimple);rejectedSimple["input"]["stride"]=100;invalid(rejectedSimple);
         rejectedSimple=YAML::Clone(imageSimple);rejectedSimple["input"]["file"]=fakeModel.string();rejectedSimple["input"]["format"]="image";invalid(rejectedSimple);
         rejectedSimple=YAML::Clone(imageSimple);rejectedSimple.remove("pre_process");invalid(rejectedSimple);
+        for(bool classic:{true,false}) {
+            setModelInspector([classic](const fs::path&,const std::map<std::string,std::vector<int>>&) {
+                auto dims=classic?std::vector<int>{1,25200,85}:std::vector<int>{84,8400};
+                return ModelInfo{{{"images","float32",{3,640,640}}},{{"output0","float32",dims}}};
+            });
+            auto yolo5=YAML::Clone(stretchSimple);
+            yolo5["preset"]="yolo_detect";
+            writeYaml(file,yolo5);
+            auto result=loadConfig(file,false);
+            test(result.nodes[4]["params"]["transpose"].as<bool>()==!classic,"Detection layout");
+            test(result.nodes[5]["params"]["has_box_confidence"].as<bool>()==classic,"Detection objectness");
+            test(!result.nodes[5]["params"]["agnostic"].as<bool>(),"Class-aware detection NMS");
+            test(result.nodes[3]["output_types"]["prediction"].as<std::string>()=="float32","Detector FP32 output");
+            test(result.root["graph"]["outputs"].size()==4,"Detection outputs exclude prototype");
+            test(result.root["build"]["infer_flags"].size()==1,"No YOLOv8 swish approximation for YOLOv5");
+        }
         setModelInspector([](const fs::path&,const std::map<std::string,std::vector<int>>&) {
             return ModelInfo{{{"images","float32",{3,640,640}}},{{"output0","float32",{84,8400}}}};
         });

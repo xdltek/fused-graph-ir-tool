@@ -76,6 +76,10 @@ int main(int argc,char**argv) {
                 auto model=fs::absolute(opts["--model"]).lexically_normal();
                 YAML::Node source;source["name"]=safeName(model.stem().string());source["model"]=model.string();
                 source["preset"]=get("--preset","onnx");
+                if(source["preset"].as<std::string>()=="yolo_detect_staged") {
+                    source["preset"]="yolo_detect";
+                    source["build"]["fuse_preprocess_only"]=true;
+                }
                 source["input"]["file"]=fs::absolute(opts["--image"]).lexically_normal().string();
                 source["input"]["format"]="image";
                 source["pre_process"]=defaultImagePreprocess(source["preset"].as<std::string>()=="yolo_seg");

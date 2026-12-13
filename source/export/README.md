@@ -1,15 +1,12 @@
 # graphir-export · GraphIR 导出工具
 
-将 YOLO11-seg ONNX 模型转换为 RPP 设备执行图，并在设备上回放校验。以下命令在导出工具目录执行。
+将 ONNX 图像模型转换为 RPP 设备执行图，并在设备上回放校验。以下命令在导出工具目录执行。
 
 ## 模型要求
 
-| 项目 | 已验证规格 |
-| --- | --- |
-| 模型 | YOLO11n/s/m/l/x-seg，80 类，静态 FP32 ONNX，不含 NMS |
-| 输入 | `images [1, 3, 640, 640]` |
-| 输出 | `output0 [1, 116, 8400]`、`output1 [1, 32, 160, 160]` |
-| 校验图像 | 默认使用内置样例。可通过 `--image ./test.png` 指定 640 × 640 PNG 或 JPEG |
+模型采用静态 FP32 ONNX，输入为 `images [1, 3, 640, 640]`。工具根据输出结构和任务元数据选择检测、分割或原始张量输出。支持范围和校验结果见[支持模型清单](SUPPORTED_MODELS.md)。
+
+默认使用内置样例。可通过 `--image ./test.png` 指定 640 × 640 PNG 或 JPEG。
 
 ## 安装运行依赖
 
@@ -29,37 +26,39 @@ python3 -m pip install -r requirements.txt
 通过 `-m` 指定 ONNX 模型路径，将 `/path/to/model.onnx` 替换为实际路径。
 
 ```bash
-./graphir-export -m /path/to/model.onnx --output output/yolo11s
+./graphir-export -m /path/to/model.onnx --output output/model
 ```
 
-工具自动创建 `output/yolo11s/`。父目录 `output/` 可以已存在。若 `yolo11s/` 已存在，即使为空，导出也会终止。再次导出可指定 `--output output/yolo11s_v2`。
+工具自动创建 `output/model/`。父目录 `output/` 可复用。若 `model/` 已存在，即使为空，导出也会终止。再次导出可指定 `--output output/model_v2`。
 
 | 生成目录 | 内容 |
 | --- | --- |
-| `output/yolo11s/deploy/` | 运行清单、图结构、权重、设备模块和样例输入 |
-| `output/yolo11s/validation/` | 适配模型、校验日志及结果 |
+| `output/model/deploy/` | 运行清单、图结构、权重、设备模块和样例输入 |
+| `output/model/validation/` | 适配模型、校验日志及结果 |
 
 终端显示 `GraphIR ready` 后，若执行工具安装于同级 `run/` 目录，可在本机运行以下命令。
 
 ```bash
-../run/graphir-run --package output/yolo11s/deploy --output output/results
+../run/graphir-run --package output/model/deploy --output output/results
 cat output/results/frame0/tensors.tsv
 ```
 
-跨设备部署需完整复制 `deploy/`。该目录包含权重和样例输入，请按授权范围分发。
+检测图在设备内存分配失败时会自动尝试分阶段导出。跨设备部署需完整复制 `deploy/`，保留 `run.txt` 和全部 `stage*` 子目录。该目录包含权重和样例输入，请按授权范围分发。
 
-## 分割结果校验
+## CPU 与设备校验
 
 ```bash
 ./graphir-export -m /path/to/model.onnx --output output/checked --verify
 ```
 
-`--verify` 对比融合图和分阶段图的原生执行及 GraphIR 回放结果，并与 CPU 参考结果核对。校验图像须包含可检测目标。
+`--verify` 对比融合图和分阶段图的原生执行及 GraphIR 回放结果，并与 CPU 参考结果核对。检测与分割须使用含目标的图像。原始张量模式可由 ONNX 任务元数据自动选择，也可通过 `--raw` 指定。此模式要求单个静态 FP32 输出 `output0`，批量大小为 1。
 
-| 项目 | 判定条件或路径 |
+| 位置（相对 `output/checked/validation/`） | 内容 |
 | --- | --- |
-| 目标匹配 | 同类目标一一匹配，检测框 IoU ≥ 0.90，掩码 IoU ≥ 0.95 |
-| 分割对照图 | `output/checked/validation/graph/reports/segmentation/comparison_panel.png` |
-| 导出状态与日志 | 输出目录下的 `validation/summary.json`、`validation/graph.export.log` |
+| `summary.json` | 导出状态、模型接口及校验结论 |
+| `graph/reports/` | 在 `detection/`、`segmentation/` 或 `raw/` 下查看 `summary.json` |
+| `graph/reports/detection/`、`graph/reports/segmentation/` | `comparison_panel.png` 对照图 |
+
+`PASS_WITH_WARNING` 会生成部署目录并记录置信度跨阈值的候选，实际目标数可能与 CPU 不同。校验失败时不生成部署目录。详见[校验规则](SUPPORTED_MODELS.md#warning)。
 
 若系统提示缺少共享库，可运行 `ldd libexec/fused-graph-tool` 检查 SDK、yaml-cpp、JPEG 和 PNG 依赖。

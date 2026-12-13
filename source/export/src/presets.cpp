@@ -74,27 +74,34 @@ YAML::Node expandSimple(const YAML::Node& source,const fs::path& base,const std:
     model["kind"]="onnx";model["file"]=file.string();model["inputs"][input.name]=previous;
     std::string id=model["id"].as<std::string>();
     int pred=-1,proto=-1,classes=0,masks=0,anchors=0;
+    bool objectness=false;
     if(preset!="onnx") {
         for(size_t i=0;i<info.outputs.size();++i) {
             auto d=info.outputs[i].shape;
-            bool p=post["prediction"]?info.outputs[i].name==post["prediction"].as<std::string>():((d.size()==2&&d[0]>4&&d[1]>d[0])||(d.size()==3&&d[0]==1&&d[1]>4&&d[2]>d[1]));
+            // Classic YOLOv5 exports row-major [xywh, objectness, classes].
+            const bool v5=preset=="yolo_detect" &&
+                (d==std::vector<int>{1,25200,85} || d==std::vector<int>{25200,85});
+            const bool planar=(d.size()==2&&d[0]>4&&d[1]>d[0]) ||
+                              (d.size()==3&&d[0]==1&&d[1]>4&&d[2]>d[1]);
+            bool p=post["prediction"]?info.outputs[i].name==post["prediction"].as<std::string>():(v5||planar);
             bool m=post["prototype"]?info.outputs[i].name==post["prototype"].as<std::string>():((d.size()==3&&d[0]>1&&d[1]>0&&d[2]>0)||(d.size()==4&&d[0]==1&&d[1]>0));
-            if(p) {require(pred<0,"model","Ambiguous prediction output; set postprocess.prediction");pred=i;}
+            if(p) {require(pred<0,"model","Ambiguous prediction output; set postprocess.prediction");pred=i;objectness=v5;}
             if(m) {require(proto<0,"model","Ambiguous prototype output; set postprocess.prototype");proto=i;}
         }
-        require(pred>=0,"model","No supported YOLO prediction [1,C,N]; set postprocess.prediction or use explicit graph");
+        require(pred>=0,"model","Expected YOLO prediction [1,C,N] or classic [1,25200,85]");
         auto d=info.outputs[pred].shape;
         if(d.size()==3&&d[0]==1)d.erase(d.begin());
-        require(d.size()==2&&d[0]>4&&d[1]>0,"model","YOLO preset supports only [C,N] or [1,C,N] predictions without objectness");
+        if(objectness)std::swap(d[0],d[1]);
+        require(d.size()==2&&d[0]>4&&d[1]>0,"model","Invalid YOLO prediction dimensions");
         if(preset=="yolo_seg") {require(proto>=0&&proto!=pred,"model","Missing segmentation prototype output");auto s=shape(info.outputs[proto]);require(s.size()==3,"model","Prototype must be [1,M,H,W]");masks=s[0];}
-        classes=d[0]-4-masks;anchors=d[1];require(classes>0,"model","Invalid YOLO class/mask dimensions");
+        classes=d[0]-(objectness?5:4)-masks;anchors=d[1];require(classes>0,"model","Invalid YOLO class/mask dimensions");
         require(info.outputs.size()==size_t(preset=="yolo_seg"?2:1),"model","Extra YOLO outputs require an explicit graph");
     }
     for(size_t i=0;i<info.outputs.size();++i) {
         auto alias=int(i)==pred?"prediction":int(i)==proto?"prototype":"output_"+std::to_string(i);
         model["outputs"][alias]=info.outputs[i].name;
-        if(preset=="yolo_seg")model["output_types"][alias]="float32";
-        else if(preset=="yolo_detect")model["output_types"][alias]="bf16";
+        if(preset=="yolo_seg" || (preset=="onnx" && preprocessing.image_input))model["output_types"][alias]="float32";
+        else if(preset=="yolo_detect")model["output_types"][alias]=preprocessing.image_input?"float32":"bf16";
     }
     nodes.push_back(model);
     auto output=[&](const std::string& name,const std::string& ref,const std::string& transfer="after_graph") {
@@ -106,12 +113,15 @@ YAML::Node expandSimple(const YAML::Node& source,const fs::path& base,const std:
         require(std::isfinite(threshold)&&threshold>0&&threshold<=1&&std::isfinite(iou)&&iou>=0&&iou<=1&&limit>0,"schema","Invalid NMS thresholds/limit");
         previous=id+".prediction";YAML::Node p;
         if(preset=="yolo_seg") {p["classes"]=classes;p["mask_channels"]=masks;p["anchors"]=anchors;p["score_threshold"]=threshold;}
-        else p["transpose"]=true;
+        else p["transpose"]=!objectness;
         add("prenms","plugin",preset=="yolo_seg"?"SegNMSPrepare":"NMSPRE",p);
         YAML::Node nm=YAML::Load("{id: nms, kind: op, op: NMS, inputs: {boxes: prenms.boxes, scores: prenms.scores}, params: {has_box_confidence: false}}");
-        auto np=nm["params"];np["score_threshold"]=preset=="yolo_seg"?threshold/2:threshold;np["iou_threshold"]=iou;
-        np["agnostic"]=post["agnostic"].as<bool>(preset=="yolo_detect");np["max_output_boxes_per_class"]=limit;nodes.push_back(nm);
+        auto np=nm["params"];
+        np["has_box_confidence"]=objectness;
+        np["score_threshold"]=preset=="yolo_seg"?threshold/2:threshold;np["iou_threshold"]=iou;
+        np["agnostic"]=post["agnostic"].as<bool>(preset=="yolo_detect"&&!preprocessing.image_input);np["max_output_boxes_per_class"]=limit;nodes.push_back(nm);
         if(preset=="yolo_seg") {output("prediction",id+".prediction");output("prototype",id+".prototype");}
+        else if(preprocessing.image_input)output("prediction",id+".prediction");
         output("boxes","prenms.boxes");output("indices","nms.indices");output("count","nms.count");
     } else for(auto kv:model["outputs"])output(kv.first.as<std::string>(),id+"."+kv.first.as<std::string>());
     auto outputs=source["outputs"]?YAML::Clone(source["outputs"]):YAML::Node(YAML::NodeType::Map);keys(outputs,{"rgb","dtypes"},"outputs");auto rgb=outputs["rgb"];keys(rgb,{"enabled","d2h"},"outputs.rgb");
@@ -144,7 +154,10 @@ YAML::Node expandSimple(const YAML::Node& source,const fs::path& base,const std:
     }
     auto d=YAML::Load("runtime: {device: 0, batch: 1}\nbuild: {infer_flags: [ASYNC_CONSUMED_OUTPUT], weight_buffer_bytes: 2097152, timeout_seconds: 300}\nvalidation: {warmup: 10, iterations: 100, native_ir_exact: true, require_repeatability: true, tensor_tolerance: {atol: 0.001, rtol: 0.01}}\nexport: {}\n");
     if(preset!="onnx")d["validation"]["detection_match"]["iou_min"]=0.99;
-    if(preset=="yolo_detect")d["build"]["infer_flags"].push_back("YOLOV8M_CONV_SWISH_FUSE");
+    // The YOLOv8-specific swish approximation changes YOLOv5u confidence
+    // scores and is unsupported by some large split convolutions.
+    if(preset=="yolo_detect"&&!objectness&&!preprocessing.image_input)
+        d["build"]["infer_flags"].push_back("YOLOV8M_CONV_SWISH_FUSE");
     d["export"]["directory"]="artifacts/"+n["name"].as<std::string>();defaults(n,d);
     auto graph=n["graph"];graph.SetStyle(YAML::EmitterStyle::Block);
     for(auto key:{"inputs","nodes","outputs"}) {

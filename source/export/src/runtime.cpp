@@ -512,6 +512,17 @@ namespace fgt {
 #endif
     static std::vector<std::vector<std::string>> groups(const Config&c,const std::string&variant) {
         if(variant=="baseline")return c.partitions;
+        // Keep the detector output and NMS workspaces in different SRAM lifetimes.
+        // Baseline groups are preprocess, detector, score preparation and NMS.
+        if(c.root["build"]["fuse_preprocess_only"].as<bool>(false)) {
+            auto stages=c.partitions;
+            require(stages.size()==4 && stages[1]==std::vector<std::string>{"detector"} &&
+                    stages[2]==std::vector<std::string>{"prenms"} && stages[3]==std::vector<std::string>{"nms"},
+                    "schema","Staged detection requires the default detection partitions");
+            stages[0].insert(stages[0].end(),stages[1].begin(),stages[1].end());
+            stages.erase(stages.begin()+1);
+            return stages;
+        }
         std::vector<std::string>ids;
         for(auto n:c.nodes)ids.push_back(n["id"].as<std::string>());
         return {

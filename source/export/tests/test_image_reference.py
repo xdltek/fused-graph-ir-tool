@@ -7,8 +7,7 @@ import cv2
 import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from cpu_reference import resize_rgb, decode, letterbox
-from verify_segmentation import restore
+from cpu_reference import resize_rgb, letterbox, restore
 
 class ImageReferenceTest(unittest.TestCase):
     def test_rgb_resize_scale(self):
@@ -28,9 +27,6 @@ class ImageReferenceTest(unittest.TestCase):
         np.testing.assert_array_equal(restored, [[0, 0, 4, 2]])
         self.assertEqual(masks[0].shape, (2, 4))
         self.assertTrue(masks[0].all())
-        result = decode(prediction[None], prototype[None], (2, 4, 3), (4, 2), transform)
-        np.testing.assert_array_equal(result[0], [[0, 0, 4, 2]])
-        self.assertTrue(result[3][0].all())
 
     def test_letterbox_fill_and_inverse_geometry(self):
         image = np.full((2, 4, 3), 255, np.uint8)
