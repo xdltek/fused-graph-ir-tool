@@ -1,0 +1,12 @@
+schema_version: 1
+name: identity_chain
+runtime: {device: 0, batch: 1}
+graph:
+  inputs: [{name: x, dtype: bf16, shape: [1, 8, 64]}]
+  nodes:
+    - {id: first, kind: op, op: Identity, inputs: {input: '$input.x'}}
+    - {id: last, kind: op, op: Identity, inputs: {input: first.output}}
+  outputs: [{name: y, source: last.output, transfer: {d2h: after_graph}}]
+build: {infer_flags: [], baseline: {partitions: [[first], [last]]}}
+export: {directory: ../artifacts/identity}
+validation: {inputs: {x: ../assets/identity.bf16}, warmup: 2, iterations: 10, tensor_tolerance: {atol: 0, rtol: 0}}

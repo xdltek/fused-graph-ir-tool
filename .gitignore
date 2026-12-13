@@ -1,0 +1,27 @@
+# Build output and local test/export packages
+/build*/
+/Testing/
+/artifacts/
+/CMakeFiles/
+/CMakeCache.txt
+/compile_commands.json
+/rpp_bin.o
+/test.onnx
+__pycache__/
+*.py[cod]
+*.o
+*.so
+*.so.*
+*.a
+*.trt
+*.engine
+*.log
+/dist/*
+!/dist/README.md
+!/dist/graphir-workflow.svg
+.engine_cache/
+*.onnx
+/fused-graph-diagnostics.json
+/.work/
+/output/
+/.venv/

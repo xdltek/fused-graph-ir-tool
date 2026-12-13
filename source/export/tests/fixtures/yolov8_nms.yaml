@@ -1,0 +1,45 @@
+schema_version: 1
+name: yolov8_nms
+runtime: {device: 0, batch: 1}
+graph:
+  inputs:
+    # Physical I420 layout expected by the existing commons YUV2RGB plugin.
+    # 1088 storage rows produce 1080 valid RGB rows.
+    - {name: yuv, dtype: uint8, shape: [1088, 960, 3]}
+  nodes:
+    - {id: rgb, kind: plugin, creator: YUV2RGB, inputs: {input: '$input.yuv'}}
+    - {id: resize, kind: op, op: Resize, inputs: {input: rgb.output}, params: {shape: [3, 640, 640], mode: nearest}}
+    - {id: convert, kind: op, op: Convert, inputs: {input: resize.output}, params: {dtype: bf16}}
+    - {id: feature, kind: op, op: Normalize, inputs: {input: convert.output}, params: {min: 0, max: 255}}
+    - id: detector
+      kind: onnx
+      file: ../models/yolov8s.onnx
+      inputs: {images: feature.output}
+      outputs: {prediction: output0}
+      output_types: {prediction: bf16}
+    - {id: prenms, kind: plugin, creator: NMSPRE, inputs: {input: detector.prediction}, params: {transpose: true}}
+    - id: nms
+      kind: op
+      op: NMS
+      inputs: {boxes: prenms.boxes, scores: prenms.scores}
+      params: {max_output_boxes_per_class: 200, score_threshold: 0.25, iou_threshold: 0.45, agnostic: true, has_box_confidence: false}
+  outputs:
+    - {name: rgb, source: rgb.output, transfer: {d2h: early}, sram: {release_after: feature.output}}
+    - {name: boxes, source: prenms.boxes, transfer: {d2h: after_graph}}
+    - {name: indices, source: nms.indices, transfer: {d2h: after_graph}}
+    - {name: count, source: nms.count, transfer: {d2h: after_graph}}
+build:
+  infer_flags: [ASYNC_CONSUMED_OUTPUT, YOLOV8M_CONV_SWISH_FUSE]
+  weight_buffer_bytes: 2097152
+  timeout_seconds: 300
+  baseline:
+    partitions: [[rgb, resize, convert, feature], [detector], [prenms], [nms]]
+export: {directory: ../artifacts/yolov8_nms}
+validation:
+  # Supply a real 3,133,440-byte I420 frame; paths are relative to this YAML.
+  inputs: {yuv: ../assets/frame0.i420}
+  warmup: 10
+  iterations: 100
+  tensor_tolerance: {atol: 0.001, rtol: 0.01}
+  exact_outputs: [rgb]
+  detection_match: {iou_min: 0.99}

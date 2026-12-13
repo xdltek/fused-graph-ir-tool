@@ -1,0 +1,28 @@
+name: yolo11_seg_image
+model: ../artifacts/yolo11/validation/model.rpprt.onnx
+preset: yolo_seg
+input:
+  file: ../assets/test640.png
+pre_process:
+  flag: true
+  yuv2rgb:
+    flag: false
+  resize:
+    flag: true
+    output_dims: model
+    resize_mode: kLINEAR
+    keep_aspect_ratio: true
+  identify:
+    flag: true
+    type: 5
+  pad:
+    flag: true
+    output_dims: model
+    alignment: center
+    value: 114
+  normalization:
+    flag: true
+    min: 0
+    max: 255
+  standardization:
+    flag: false

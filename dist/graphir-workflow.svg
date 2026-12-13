@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 382" width="1120" height="382" role="img" aria-labelledby="title desc">
+  <title id="title">YOLO11-seg 模型导出与 GraphIR 执行流程</title>
+  <desc id="desc">导出端将 ONNX 模型转换为 GraphIR，校验结果保存在 validation 目录。执行端加载完整的 deploy 目录，使用内置输入或指定图像，输出张量和耗时。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#526982"/>
+    </marker>
+    <style>
+      text {font-family:"Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif;font-size:19px;fill:#192f49}
+      .section {font-size:22px;font-weight:700}
+      .label {font-weight:700}
+      .note {font-size:17px;fill:#465c74}
+      .code {font-family:"DejaVu Sans Mono",Consolas,monospace;font-size:18px}
+      .tool {font-family:"DejaVu Sans Mono",Consolas,monospace;font-weight:700;font-size:21px;fill:#fff}
+      .arrow {fill:none;stroke:#526982;stroke-width:2.4;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1120" height="382" rx="14" fill="#fff"/>
+  <rect x="8" y="8" width="342" height="366" rx="12" fill="#f0f5fd" stroke="#cbdcf1"/>
+  <rect x="770" y="8" width="342" height="366" rx="12" fill="#edf8f6" stroke="#c0dfd9"/>
+  <text x="30" y="46" class="section" style="fill:#1b5096">01　导出端</text>
+  <text x="327" y="45" class="note" text-anchor="end">XDL SDK</text>
+  <text x="792" y="46" class="section" style="fill:#096b62">02　执行端</text>
+  <text x="1089" y="45" class="note" text-anchor="end">RPP 驱动</text>
+  <g fill="#fff" stroke="#c2d4e6">
+    <rect x="30" y="66" width="298" height="80" rx="7"/>
+    <rect x="30" y="270" width="298" height="82" rx="7"/>
+    <rect x="792" y="66" width="298" height="80" rx="7"/>
+    <rect x="792" y="270" width="298" height="82" rx="7"/>
+  </g>
+  <rect x="30" y="179" width="298" height="58" rx="7" fill="#2059a0"/>
+  <rect x="792" y="179" width="298" height="58" rx="7" fill="#087267"/>
+  <g text-anchor="middle">
+    <text x="179" y="99" class="label">YOLO11-seg 模型</text>
+    <text x="179" y="128" class="note">ONNX · FP32 · 640 × 640</text>
+    <text x="179" y="215" class="tool">graphir-export</text>
+    <text x="179" y="304" class="label">导出日志与校验结果</text>
+    <text x="179" y="333" class="code">validation/</text>
+    <text x="941" y="99" class="label">输入图像 · 640 × 640</text>
+    <text x="941" y="128" class="note">默认样例或指定图像</text>
+    <text x="941" y="215" class="tool">graphir-run</text>
+    <text x="941" y="304" class="label">输出张量与执行耗时</text>
+    <text x="941" y="333" class="code">results/</text>
+  </g>
+  <rect x="397" y="39" width="326" height="304" rx="10" fill="#fff" stroke="#879eb7" stroke-width="1.5"/>
+  <path d="M397 99V49Q397 39 407 39H713Q723 39 723 49V99Z" fill="#203c58"/>
+  <text x="560" y="77" text-anchor="middle" class="section" style="fill:#fff">GraphIR 部署目录</text>
+  <text x="420" y="137" class="code" style="font-weight:700;font-size:21px">deploy/</text>
+  <path d="M431 150V212H450M431 169H450M467 221V307H485M467 244H485M467 275H485" fill="none" stroke="#9aafc4" stroke-width="2"/>
+  <text x="459" y="175" class="code">run.txt</text>
+  <text x="694" y="175" class="note" text-anchor="end">运行清单</text>
+  <text x="459" y="217" class="code" style="font-weight:700">stage0/</text>
+  <text x="493" y="250" class="code" style="font-size:17px">ir_rpp_graph.json</text>
+  <text x="493" y="281" class="code" style="font-size:17px">weights.bin</text>
+  <text x="493" y="313" class="note">设备模块及样例输入</text>
+  <path class="arrow" d="M179 146V176"/>
+  <path class="arrow" d="M179 237V267"/>
+  <path class="arrow" d="M941 146V176"/>
+  <path class="arrow" d="M941 237V267"/>
+  <path class="arrow" d="M328 208H393"/>
+  <path class="arrow" d="M723 208H788"/>
+</svg>

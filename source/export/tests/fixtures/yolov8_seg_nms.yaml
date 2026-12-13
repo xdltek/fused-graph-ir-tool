@@ -1,0 +1,90 @@
+schema_version: 1
+name: yolov8_seg_nms
+runtime:
+  device: 0
+  batch: 1
+graph:
+  inputs:
+  - name: images
+    dtype: float32
+    shape:
+    - 3
+    - 640
+    - 640
+  nodes:
+  - id: segmenter
+    kind: onnx
+    file: ../models/yolov8s-seg.rpprt.onnx
+    inputs:
+      images: $input.images
+    outputs:
+      prediction: output0
+      prototype: output1
+    output_types:
+      prediction: float32
+      prototype: float32
+  - id: prenms
+    kind: plugin
+    creator: SegNMSPrepare
+    inputs:
+      input: segmenter.prediction
+  - id: nms
+    kind: op
+    op: NMS
+    inputs:
+      boxes: prenms.boxes
+      scores: prenms.scores
+    params:
+      max_output_boxes_per_class: 512
+      score_threshold: 0.125
+      iou_threshold: 0.45
+      agnostic: false
+      has_box_confidence: false
+  outputs:
+  - name: prediction
+    source: segmenter.prediction
+    expected_dtype: float32
+    transfer:
+      d2h: after_graph
+  - name: prototype
+    source: segmenter.prototype
+    expected_dtype: float32
+    transfer:
+      d2h: after_graph
+  - name: boxes
+    source: prenms.boxes
+    expected_dtype: float32
+    transfer:
+      d2h: after_graph
+  - name: indices
+    source: nms.indices
+    expected_dtype: int32
+    transfer:
+      d2h: after_graph
+  - name: count
+    source: nms.count
+    expected_dtype: int32
+    transfer:
+      d2h: after_graph
+build:
+  infer_flags:
+  - ASYNC_CONSUMED_OUTPUT
+  weight_buffer_bytes: 2097152
+  timeout_seconds: 300
+  baseline:
+    partitions:
+    - - segmenter
+    - - prenms
+    - - nms
+export:
+  directory: ../artifacts/yolov8_seg
+validation:
+  inputs:
+    images: ../assets/input_fp32.bin
+  warmup: 2
+  iterations: 10
+  tensor_tolerance:
+    atol: 0.001
+    rtol: 0.01
+  detection_match:
+    iou_min: 0.9

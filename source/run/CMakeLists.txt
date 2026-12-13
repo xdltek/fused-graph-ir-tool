@@ -1,0 +1,46 @@
+cmake_minimum_required(VERSION 3.14)
+project(graphir_run LANGUAGES CXX)
+
+set(RPP_DRIVER_ROOT "/usr/local/rpp" CACHE PATH "RPP driver installation prefix")
+find_path(DRIVER_INCLUDE rpp_drv_api.h PATHS "${RPP_DRIVER_ROOT}/include" NO_DEFAULT_PATH)
+find_library(DRIVER_LIBRARY urpp PATHS "${RPP_DRIVER_ROOT}/lib" "${RPP_DRIVER_ROOT}/lib64" NO_DEFAULT_PATH)
+if(NOT DRIVER_INCLUDE OR NOT DRIVER_LIBRARY)
+ message(FATAL_ERROR "Set RPP_DRIVER_ROOT to the prefix containing include/rpp_drv_api.h and lib/liburpp.so")
+endif()
+
+add_executable(graphir-run src/main.cpp src/input.cpp src/engine.cpp src/package.cpp)
+target_compile_features(graphir-run PRIVATE cxx_std_17)
+target_include_directories(graphir-run SYSTEM PRIVATE "${DRIVER_INCLUDE}" third_party)
+target_link_libraries(graphir-run PRIVATE "${DRIVER_LIBRARY}")
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
+ target_link_libraries(graphir-run PRIVATE stdc++fs)
+endif()
+target_compile_options(graphir-run PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(graphir-run PROPERTIES INSTALL_RPATH "/usr/local/rpp/lib;/usr/local/rpp/lib64")
+
+include(CTest)
+if(BUILD_TESTING)
+ add_test(NAME help COMMAND graphir-run --help)
+ add_test(NAME driver_dependencies COMMAND ${CMAKE_COMMAND}
+  -DBINARY=$<TARGET_FILE:graphir-run> -DREADELF=${CMAKE_READELF}
+  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/dependencies.cmake)
+ add_test(NAME invalid_repeat COMMAND graphir-run --package missing --repeat 0)
+ set_tests_properties(invalid_repeat PROPERTIES WILL_FAIL TRUE)
+ set(GRAPHIR_TEST_VARIANT "" CACHE PATH "Optional exported variant directory for the device test")
+ if(GRAPHIR_TEST_VARIANT)
+  add_test(NAME device_replay COMMAND ${CMAKE_COMMAND}
+   -DBINARY=$<TARGET_FILE:graphir-run> -DPACKAGE=${GRAPHIR_TEST_VARIANT}
+   -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/device.cmake)
+  set_tests_properties(device_replay PROPERTIES LABELS device TIMEOUT 120)
+ endif()
+endif()
+
+install(TARGETS graphir-run RUNTIME DESTINATION .)
+install(FILES README.md third_party/LICENSE.stb_image DESTINATION .)
+set(CPACK_GENERATOR TGZ)
+set(CPACK_PACKAGE_NAME "graphir-run")
+set(CPACK_PACKAGE_VERSION "1.6.12.x")
+set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
+set(CPACK_STRIP_FILES ON)
+set(CPACK_PACKAGE_CHECKSUM SHA256)
+include(CPack)

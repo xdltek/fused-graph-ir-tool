@@ -1,0 +1,10 @@
+# graphir-export 1.6.12.x | Ubuntu 20.04 x86_64 | Python 3.13
+# Model preparation and ONNX reference inference
+numpy==2.4.2
+onnx==1.20.1
+onnxsim==0.6.2
+onnxruntime==1.24.4
+
+# Image processing and verification
+opencv-python==4.13.0.92
+PyYAML==6.0.3
