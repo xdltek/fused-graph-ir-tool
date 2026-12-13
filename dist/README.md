@@ -2,6 +2,8 @@
 
 GraphIR 描述 RPP 设备上的算子、执行依赖和输入输出张量。以下命令均在本目录执行。YOLOv5、YOLOv5u、YOLOv8 和 YOLO11 的验证范围见[支持模型清单](export/SUPPORTED_MODELS.md)。各模型的 H2D、图执行、D2H 和端到端耗时见[性能测试](run/README.md#performance)。
 
+检测和分割在目标重叠时可能出现漏检。部署前请查看[多图精度验证与已知限制](export/SUPPORTED_MODELS.md#accuracy)，并使用业务样本复核。
+
 ![模型导出、GraphIR 部署目录和设备执行流程](graphir-workflow.svg)
 
 | 环境 | 导出端 | 执行端 |

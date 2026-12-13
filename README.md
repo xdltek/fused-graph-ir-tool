@@ -4,7 +4,7 @@ GraphIR 是 RPP 设备执行图的中间表示，描述算子、执行依赖和�
 
 **[支持模型清单与验证结果](source/export/SUPPORTED_MODELS.md)** · **[60 个模型的端到端性能](#performance)**
 
-支持 YOLOv5、YOLOv5u、YOLOv8 和 YOLO11。
+已验证 YOLOv5、YOLOv5u、YOLOv8 和 YOLO11 共 60 个模型的导出与独立执行。检测和分割在目标重叠时可能出现漏检，详见[多图精度验证与已知限制](source/export/SUPPORTED_MODELS.md#accuracy)。
 
 ![从 ONNX 导出 GraphIR，执行端加载完整的 deploy 目录并输出张量和耗时](dist/graphir-workflow.svg)
 
